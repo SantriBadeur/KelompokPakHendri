@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "KantinEventEnvelope",
+  "type": "object",
+  "required": ["event_id", "subject", "occurred_at", "producer", "trace_id", "request_id", "data"],
+  "properties": {
+    "event_id": { "type": "string", "format": "uuid" },
+    "subject": { "type": "string", "pattern": "^kantin\\." },
+    "occurred_at": { "type": "string", "format": "date-time" },
+    "producer": { "type": "string" },
+    "trace_id": { "type": "string" },
+    "request_id": { "type": "string" },
+    "data": { "type": "object" }
+  }
+}

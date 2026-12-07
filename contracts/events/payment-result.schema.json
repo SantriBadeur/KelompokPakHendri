@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PaymentResultData",
+  "type": "object",
+  "required": [
+    "payment_id", "order_id", "student_id", "student_name", "faculty",
+    "product_id", "product_name", "category", "qty",
+    "amount", "method", "status", "created_at"
+  ],
+  "properties": {
+    "payment_id": { "type": "string", "format": "uuid" },
+    "order_id": { "type": "string", "format": "uuid" },
+    "student_id": { "type": "string" },
+    "student_name": { "type": "string" },
+    "faculty": { "type": "string" },
+    "product_id": { "type": "string" },
+    "product_name": { "type": "string" },
+    "category": { "type": "string" },
+    "qty": { "type": "integer", "minimum": 1, "maximum": 20 },
+    "amount": { "type": "number", "exclusiveMinimum": 0 },
+    "method": { "type": "string", "enum": ["qris", "ewallet", "card"] },
+    "status": { "type": "string", "enum": ["completed", "failed"] },
+    "created_at": { "type": "string", "format": "date-time" }
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "InventoryUpdatedData",
+  "type": "object",
+  "required": [
+    "movement_id", "order_id", "product_id", "product_name",
+    "category", "delta", "stock_after", "reason", "created_at"
+  ],
+  "properties": {
+    "movement_id": { "type": "string", "format": "uuid" },
+    "order_id": { "type": "string", "format": "uuid" },
+    "product_id": { "type": "string" },
+    "product_name": { "type": "string" },
+    "category": { "type": "string" },
+    "delta": { "type": "integer" },
+    "stock_after": { "type": "integer", "minimum": 0 },
+    "reason": { "type": "string" },
+    "created_at": { "type": "string", "format": "date-time" }
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OrderCreatedData",
+  "type": "object",
+  "required": [
+    "order_id", "student_id", "student_name", "faculty",
+    "product_id", "product_name", "category", "qty",
+    "unit_price", "amount", "status", "created_at"
+  ],
+  "properties": {
+    "order_id": { "type": "string", "format": "uuid" },
+    "student_id": { "type": "string" },
+    "student_name": { "type": "string" },
+    "faculty": { "type": "string" },
+    "product_id": { "type": "string" },
+    "product_name": { "type": "string" },
+    "category": { "type": "string" },
+    "qty": { "type": "integer", "minimum": 1, "maximum": 20 },
+    "unit_price": { "type": "number", "exclusiveMinimum": 0 },
+    "amount": { "type": "number", "exclusiveMinimum": 0 },
+    "payment_method": { "type": "string", "enum": ["qris", "ewallet", "card"] },
+    "status": { "type": "string", "const": "pending" },
+    "created_at": { "type": "string", "format": "date-time" }
+  }
+}

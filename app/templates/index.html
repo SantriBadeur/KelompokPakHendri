@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="refresh" content="15">
+  <title>Kantin Kampus — Demo Microservices</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <div>
+    <h1>Kantin Kampus</h1>
+    <p class="muted">Demo aplikasi microservices + event pipeline (Kelompok 10)</p>
+  </div>
+  <span class="pill">order → payment → inventory</span>
+</header>
+
+{% if ok %}<div class="alert ok">{{ ok }}</div>{% endif %}
+{% if err %}<div class="alert err">{{ err }}</div>{% endif %}
+
+<section class="cards">
+  <div class="card"><span>Total pesanan</span><strong>{{ summary.orders }}</strong></div>
+  <div class="card"><span>Pendapatan (paid)</span><strong>Rp {{ "{:,.0f}".format(summary.revenue) }}</strong></div>
+  <div class="card"><span>Pembayaran gagal</span><strong>{{ summary.failed }}</strong></div>
+</section>
+
+<main>
+  <section class="panel">
+    <h2>Buat pesanan</h2>
+    <form method="post" action="/orders">
+      <label>Mahasiswa
+        <select name="student_id" required>
+          {% for s in students %}<option value="{{ s.id }}">{{ s.name }} — {{ s.faculty }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>Menu
+        <select name="product_id" id="product" required onchange="hitung()">
+          {% for p in products %}
+          <option value="{{ p.id }}" data-price="{{ p.price }}" data-stock="{{ p.stock }}">
+            {{ p.name }} — Rp {{ "{:,.0f}".format(p.price) }} (stok {{ p.stock }})
+          </option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>Jumlah
+        <input type="number" name="qty" id="qty" min="1" max="20" value="1" onchange="hitung()">
+      </label>
+      <p class="total">Perkiraan total: <b id="total">-</b></p>
+      <button type="submit">Pesan sekarang</button>
+      <p class="muted kecil">Event dikirim ke NATS, lalu mengalir ke bronze → silver → gold → dashboard.</p>
+    </form>
+  </section>
+
+  <section class="panel">
+    <h2>Pesanan terakhir</h2>
+    <table>
+      <thead><tr><th>Waktu</th><th>Order</th><th>Menu</th><th>Qty</th><th>Nominal</th><th>Order</th><th>Bayar</th></tr></thead>
+      <tbody>
+      {% for o in orders %}
+        <tr>
+          <td>{{ o.created_at.strftime('%H:%M:%S') }}</td>
+          <td class="mono">{{ o.id[:8] }}</td>
+          <td>{{ o.product_id }}</td>
+          <td>{{ o.qty }}</td>
+          <td>Rp {{ "{:,.0f}".format(o.amount) }}</td>
+          <td><span class="badge {{ o.status }}">{{ o.status }}</span></td>
+          <td>{% if o.payment_status %}<span class="badge {{ o.payment_status }}">{{ o.payment_status }}</span>{% else %}<span class="muted">-</span>{% endif %}</td>
+        </tr>
+      {% else %}
+        <tr><td colspan="7" class="muted">Belum ada pesanan. Buat satu untuk memulai demo.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </section>
+</main>
+
+<footer>Kelompok 10 · Shanaya Balghis Riyona · Thoriqurrahman Akrami</footer>
+<script>
+function hitung(){
+  const s = document.getElementById('product');
+  const o = s.options[s.selectedIndex];
+  const q = parseInt(document.getElementById('qty').value || '1', 10);
+  const total = parseFloat(o.dataset.price) * q;
+  document.getElementById('total').textContent = 'Rp ' + total.toLocaleString('id-ID', {maximumFractionDigits:0});
+}
+hitung();
+</script>
+</body>
+</html>

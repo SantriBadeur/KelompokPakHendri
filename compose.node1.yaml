@@ -1,0 +1,118 @@
+# NODE 1 — Operational Entry: Next.js + API Gateway + Order Service + order_db + NATS + Ingestor
+# Jalankan: docker compose --env-file .env -f compose.node1.yaml up -d --build
+name: kantin-node1
+
+services:
+  order-db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      POSTGRES_USER: ${ORDER_DB_USER}
+      POSTGRES_PASSWORD: ${ORDER_DB_PASSWORD}
+      POSTGRES_DB: ${ORDER_DB_NAME}
+    ports:
+      - "${ORDER_DB_PORT:-5432}:5432"
+    volumes:
+      - orderdb_data:/var/lib/postgresql/data
+      - ./database/order_db/01_init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${ORDER_DB_USER} -d ${ORDER_DB_NAME}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  nats:
+    image: nats:2.10-alpine
+    restart: unless-stopped
+    command: ["-c", "/etc/nats/nats.conf"]
+    ports:
+      - "4222:4222"
+      - "8222:8222"
+    volumes:
+      - natsdata:/data
+      - ./nats/nats.conf:/etc/nats/nats.conf:ro
+
+  order:
+    build:
+      context: .
+      dockerfile: services/Dockerfile
+      args:
+        SERVICE_NAME: order
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      SERVICE_NAME: order-service
+      PORT: "8001"
+      DB_DSN: postgresql://${ORDER_DB_USER}:${ORDER_DB_PASSWORD}@order-db:5432/${ORDER_DB_NAME}?sslmode=disable
+      NATS_URL: nats://nats:4222
+      INVENTORY_URL: http://${NODE2_IP}:8003
+      AUDIT_URL: http://${NODE2_IP}:8005
+      JWT_SECRET: ${JWT_SECRET}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://${NODE3_IP}:4318
+    depends_on:
+      order-db:
+        condition: service_healthy
+      nats:
+        condition: service_started
+    ports:
+      - "8001:8001"
+
+  gateway:
+    build:
+      context: .
+      dockerfile: services/Dockerfile
+      args:
+        SERVICE_NAME: gateway
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      SERVICE_NAME: api-gateway
+      PORT: "8080"
+      ORDER_URL: http://order:8001
+      PAYMENT_URL: http://${NODE2_IP}:8002
+      INVENTORY_URL: http://${NODE2_IP}:8003
+      NOTIFICATION_URL: http://${NODE2_IP}:8004
+      AUDIT_URL: http://${NODE2_IP}:8005
+      JWT_SECRET: ${JWT_SECRET}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://${NODE3_IP}:4318
+    depends_on:
+      order:
+        condition: service_started
+    ports:
+      - "8080:8080"
+
+  web:
+    build:
+      context: .
+      dockerfile: frontend/web/Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: http://${NODE1_IP}:8080
+        NEXT_PUBLIC_JAEGER_URL: http://${NODE3_IP}:16686
+    restart: unless-stopped
+    depends_on:
+      gateway:
+        condition: service_started
+    ports:
+      - "3000:3000"
+
+  ingestor:
+    build:
+      context: .
+      dockerfile: ingestion/Dockerfile
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      NATS_URL: nats://nats:4222
+      S3_ENDPOINT: http://${NODE2_IP}:9000
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY}
+      S3_BUCKET: ${S3_BUCKET}
+      AWS_REGION: ${AWS_REGION}
+    depends_on:
+      nats:
+        condition: service_started
+
+volumes:
+  orderdb_data:
+  natsdata:

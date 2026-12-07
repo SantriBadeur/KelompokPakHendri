@@ -1,0 +1,256 @@
+# Single-host Compose untuk pengembangan/uji lokal seluruh komponen di 1 mesin
+# Untuk deployment produksi 3 node, gunakan compose.node1.yaml, compose.node2.yaml, compose.node3.yaml
+name: kantin-local
+
+x-airflow-common: &airflow-common
+  build:
+    context: .
+    dockerfile: airflow/Dockerfile
+  env_file: .env
+  environment:
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+    AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY}
+    AIRFLOW__WEBSERVER__SECRET_KEY: ${AIRFLOW_SECRET_KEY}
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${AIRFLOW_DB_USER}:${AIRFLOW_DB_PASSWORD}@airflow-db:5432/${AIRFLOW_DB_NAME}
+    AIRFLOW__WEBSERVER__EXPOSE_CONFIG: "False"
+    PYTHONPATH: /opt/airflow
+    LAKE_MODE: s3
+    S3_ENDPOINT: http://minio:9000
+    S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+    S3_SECRET_KEY: ${S3_SECRET_KEY}
+    S3_BUCKET: ${S3_BUCKET}
+    AWS_REGION: ${AWS_REGION}
+    WAREHOUSE_DSN: postgresql://warehouse_svc:${WAREHOUSE_DB_PASSWORD}@ops-postgres:5432/warehouse_db
+    PII_SALT: ${PII_SALT}
+    DQ_MAX_AGE_MINUTES: ${DQ_MAX_AGE_MINUTES}
+  volumes:
+    - ./dags:/opt/airflow/dags
+    - ./transform:/opt/airflow/transform
+    - ./checks:/opt/airflow/checks
+    - airflowlogs:/opt/airflow/logs
+  depends_on:
+    airflow-db:
+      condition: service_healthy
+
+services:
+  order-db:
+    image: postgres:16-alpine
+    env_file: .env
+    environment:
+      POSTGRES_USER: ${ORDER_DB_USER}
+      POSTGRES_PASSWORD: ${ORDER_DB_PASSWORD}
+      POSTGRES_DB: ${ORDER_DB_NAME}
+    volumes:
+      - orderdb_data:/var/lib/postgresql/data
+      - ./database/order_db/01_init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${ORDER_DB_USER} -d ${ORDER_DB_NAME}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  ops-postgres:
+    image: postgres:16-alpine
+    env_file: .env
+    environment:
+      POSTGRES_USER: ${NODE2_PG_ADMIN_USER:-pgadmin}
+      POSTGRES_PASSWORD: ${NODE2_PG_ADMIN_PASSWORD}
+      POSTGRES_DB: postgres
+      PAYMENT_DB_PASSWORD: ${PAYMENT_DB_PASSWORD}
+      INVENTORY_DB_PASSWORD: ${INVENTORY_DB_PASSWORD}
+      NOTIFICATION_DB_PASSWORD: ${NOTIFICATION_DB_PASSWORD}
+      AUDIT_DB_PASSWORD: ${AUDIT_DB_PASSWORD}
+      WAREHOUSE_DB_PASSWORD: ${WAREHOUSE_DB_PASSWORD}
+    volumes:
+      - ops_pgdata:/var/lib/postgresql/data
+      - ./database/node2_init.sh:/docker-entrypoint-initdb.d/01-init.sh:ro
+      - ./database:/docker-entrypoint-initdb.d/sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${NODE2_PG_ADMIN_USER:-pgadmin} -d postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  nats:
+    image: nats:2.10-alpine
+    command: ["-c", "/etc/nats/nats.conf"]
+    ports: ["4222:4222", "8222:8222"]
+    volumes:
+      - natsdata:/data
+      - ./nats/nats.conf:/etc/nats/nats.conf:ro
+
+  jaeger:
+    image: jaegertracing/all-in-one:1.62.0
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    ports: ["16686:16686", "4317:4317", "4318:4318"]
+
+  audit:
+    build: { context: ., dockerfile: services/Dockerfile, args: { SERVICE_NAME: audit } }
+    env_file: .env
+    environment:
+      SERVICE_NAME: audit-service
+      PORT: "8005"
+      DB_DSN: postgresql://audit_writer:${AUDIT_DB_PASSWORD}@ops-postgres:5432/audit_db?sslmode=disable
+      NATS_URL: nats://nats:4222
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+    depends_on: { ops-postgres: { condition: service_healthy } }
+
+  order:
+    build: { context: ., dockerfile: services/Dockerfile, args: { SERVICE_NAME: order } }
+    env_file: .env
+    environment:
+      SERVICE_NAME: order-service
+      PORT: "8001"
+      DB_DSN: postgresql://${ORDER_DB_USER}:${ORDER_DB_PASSWORD}@order-db:5432/${ORDER_DB_NAME}?sslmode=disable
+      NATS_URL: nats://nats:4222
+      INVENTORY_URL: http://inventory:8003
+      AUDIT_URL: http://audit:8005
+      JWT_SECRET: ${JWT_SECRET}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+    depends_on: { order-db: { condition: service_healthy }, nats: { condition: service_started } }
+
+  payment:
+    build: { context: ., dockerfile: services/Dockerfile, args: { SERVICE_NAME: payment } }
+    env_file: .env
+    environment:
+      SERVICE_NAME: payment-service
+      PORT: "8002"
+      DB_DSN: postgresql://payment_svc:${PAYMENT_DB_PASSWORD}@ops-postgres:5432/payment_db?sslmode=disable
+      NATS_URL: nats://nats:4222
+      AUDIT_URL: http://audit:8005
+      PAYMENT_FAIL_RATE: ${PAYMENT_FAIL_RATE:-0.12}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+    depends_on: { ops-postgres: { condition: service_healthy }, nats: { condition: service_started } }
+
+  inventory:
+    build: { context: ., dockerfile: services/Dockerfile, args: { SERVICE_NAME: inventory } }
+    env_file: .env
+    environment:
+      SERVICE_NAME: inventory-service
+      PORT: "8003"
+      DB_DSN: postgresql://inventory_svc:${INVENTORY_DB_PASSWORD}@ops-postgres:5432/inventory_db?sslmode=disable
+      NATS_URL: nats://nats:4222
+      AUDIT_URL: http://audit:8005
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+    depends_on: { ops-postgres: { condition: service_healthy }, nats: { condition: service_started } }
+
+  notification:
+    build: { context: ., dockerfile: services/Dockerfile, args: { SERVICE_NAME: notification } }
+    env_file: .env
+    environment:
+      SERVICE_NAME: notification-service
+      PORT: "8004"
+      DB_DSN: postgresql://notification_svc:${NOTIFICATION_DB_PASSWORD}@ops-postgres:5432/notification_db?sslmode=disable
+      NATS_URL: nats://nats:4222
+      AUDIT_URL: http://audit:8005
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+    depends_on: { ops-postgres: { condition: service_healthy }, nats: { condition: service_started } }
+
+  gateway:
+    build: { context: ., dockerfile: services/Dockerfile, args: { SERVICE_NAME: gateway } }
+    env_file: .env
+    environment:
+      SERVICE_NAME: api-gateway
+      PORT: "8080"
+      ORDER_URL: http://order:8001
+      PAYMENT_URL: http://payment:8002
+      INVENTORY_URL: http://inventory:8003
+      NOTIFICATION_URL: http://notification:8004
+      AUDIT_URL: http://audit:8005
+      JWT_SECRET: ${JWT_SECRET}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+    ports: ["8080:8080"]
+    depends_on: { order: { condition: service_started } }
+
+  web:
+    build:
+      context: .
+      dockerfile: frontend/web/Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: http://localhost:8080
+        NEXT_PUBLIC_JAEGER_URL: http://localhost:16686
+    ports: ["3000:3000"]
+    depends_on: { gateway: { condition: service_started } }
+
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    env_file: .env
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+    ports: ["9000:9000", "9001:9001"]
+    volumes: [miniodata:/data]
+
+  minio-init:
+    image: minio/mc:latest
+    env_file: .env
+    depends_on: { minio: { condition: service_started } }
+    entrypoint: >
+      /bin/sh -c "
+      until mc alias set local http://minio:9000 $$MINIO_ROOT_USER $$MINIO_ROOT_PASSWORD; do sleep 2; done;
+      mc mb -p local/$$S3_BUCKET || true;
+      "
+
+  ingestor:
+    build: { context: ., dockerfile: ingestion/Dockerfile }
+    env_file: .env
+    environment:
+      NATS_URL: nats://nats:4222
+      S3_ENDPOINT: http://minio:9000
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY}
+      S3_BUCKET: ${S3_BUCKET}
+      AWS_REGION: ${AWS_REGION}
+    depends_on: { nats: { condition: service_started }, minio: { condition: service_started } }
+
+  airflow-db:
+    image: postgres:16-alpine
+    env_file: .env
+    environment:
+      POSTGRES_USER: ${AIRFLOW_DB_USER}
+      POSTGRES_PASSWORD: ${AIRFLOW_DB_PASSWORD}
+      POSTGRES_DB: ${AIRFLOW_DB_NAME}
+    volumes: [airflowdb:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${AIRFLOW_DB_USER} -d ${AIRFLOW_DB_NAME}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  airflow-init:
+    <<: *airflow-common
+    command: ["bash", "-c", "set -e; airflow db migrate; airflow users create --username $$AIRFLOW_ADMIN_USER --password $$AIRFLOW_ADMIN_PASSWORD --firstname Admin --lastname Kelompok10 --role Admin --email admin@kelompok10.local || true"]
+
+  airflow-webserver:
+    <<: *airflow-common
+    command: ["airflow", "webserver", "--port", "8081"]
+    ports: ["8081:8081"]
+    depends_on:
+      airflow-db: { condition: service_healthy }
+      airflow-init: { condition: service_completed_successfully }
+
+  airflow-scheduler:
+    <<: *airflow-common
+    command: ["airflow", "scheduler"]
+    depends_on:
+      airflow-db: { condition: service_healthy }
+      airflow-init: { condition: service_completed_successfully }
+
+  dashboard:
+    build: { context: ., dockerfile: dashboard/Dockerfile }
+    env_file: .env
+    environment:
+      WAREHOUSE_DSN: postgresql://warehouse_svc:${WAREHOUSE_DB_PASSWORD}@ops-postgres:5432/warehouse_db
+    ports: ["8501:8501"]
+    depends_on: { ops-postgres: { condition: service_healthy } }
+
+volumes:
+  orderdb_data:
+  ops_pgdata:
+  natsdata:
+  miniodata:
+  airflowdb:
+  airflowlogs:

@@ -1,0 +1,83 @@
+openapi: 3.0.3
+info:
+  title: Kantin Kampus API Gateway
+  version: 2.0.0
+  description: Pintu masuk terpusat microservices Kantin Kampus (SISTER + Data Engineering).
+paths:
+  /healthz:
+    get:
+      summary: Health check Gateway dan status dependensi
+      responses:
+        "200": { description: Sehat }
+  /api/v1/auth/login:
+    post:
+      summary: Login mahasiswa atau admin menggunakan email/NIM dan password
+      responses:
+        "200": { description: Token JWT dan profil pengguna }
+  /api/v1/auth/logout:
+    post:
+      summary: Logout dan pencatatan audit
+      responses:
+        "200": { description: Berhasil logout }
+  /api/v1/products:
+    get:
+      summary: Daftar produk katalog
+      responses:
+        "200": { description: List produk }
+    post:
+      summary: Tambah produk (admin)
+      responses:
+        "201": { description: Produk dibuat }
+  /api/v1/products/{id}:
+    get:
+      summary: Detail produk
+      responses:
+        "200": { description: Detail produk }
+    patch:
+      summary: Ubah produk (admin)
+      responses:
+        "200": { description: Produk diperbarui }
+  /api/v1/orders:
+    get:
+      summary: Riwayat pesanan
+      responses:
+        "200": { description: List pesanan }
+    post:
+      summary: Checkout pesanan (memerlukan Idempotency-Key opsional/unik)
+      responses:
+        "201": { description: Pesanan dibuat (status pending) }
+  /api/v1/orders/{id}:
+    get:
+      summary: Detail transaksi dan status pembayaran terbaru
+      responses:
+        "200": { description: Detail pesanan }
+  /api/v1/payments:
+    get:
+      summary: Daftar pembayaran
+      responses:
+        "200": { description: List pembayaran }
+  /api/v1/payments/order/{orderId}:
+    get:
+      summary: Status pembayaran berdasarkan order_id
+      responses:
+        "200": { description: Detail pembayaran }
+  /api/v1/inventory:
+    get:
+      summary: Daftar stok dan pergerakan inventaris
+      responses:
+        "200": { description: Stok & pergerakan }
+  /api/v1/inventory/{productId}/adjust:
+    post:
+      summary: Penyesuaian stok oleh admin
+      responses:
+        "200": { description: Stok diperbarui }
+  /api/v1/notifications:
+    get:
+      summary: Riwayat notifikasi mahasiswa/admin
+      responses:
+        "200": { description: List notifikasi }
+  /api/v1/audit:
+    get:
+      summary: Riwayat audit trail append-only (admin)
+      responses:
+        "200": { description: List audit records }

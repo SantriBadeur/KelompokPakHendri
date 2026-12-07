@@ -1,0 +1,39 @@
+# secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# data lokal
+.lake/
+logs/
+airflow-logs/
+postgres-data/
+minio-data/
+nats-data/
+
+# python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# node
+node_modules/
+.next/
+*.tsbuildinfo
+next-env.d.ts
+
+# OS/editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# hasil build
+dist/
+docs/*.pdf
+docs/paper/*.pdf
+!docs/paper/paper.pdf

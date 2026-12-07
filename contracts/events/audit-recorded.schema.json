@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AuditRecordedData",
+  "type": "object",
+  "required": [
+    "audit_id", "actor_id", "actor_role", "action", "entity_type",
+    "entity_id", "source_ip", "request_id", "trace_id", "occurred_at", "result"
+  ],
+  "properties": {
+    "audit_id": { "type": "string", "format": "uuid" },
+    "actor_id": { "type": "string" },
+    "actor_role": { "type": "string" },
+    "action": { "type": "string" },
+    "entity_type": { "type": "string" },
+    "entity_id": { "type": "string" },
+    "before_data": { "type": ["object", "null"] },
+    "after_data": { "type": ["object", "null"] },
+    "source_ip": { "type": "string" },
+    "request_id": { "type": "string" },
+    "trace_id": { "type": "string" },
+    "occurred_at": { "type": "string", "format": "date-time" },
+    "result": { "type": "string", "enum": ["success", "failure", "denied"] }
+  }
+}

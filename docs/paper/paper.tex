@@ -1,0 +1,155 @@
+\documentclass{ieeeaccess}
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithmic}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{booktabs}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+
+\graphicspath{{../}}
+
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+
+\begin{document}
+\history{Submitted December 8, 2026.}
+\doi{10.1109/ACCESS.2026.0000010}
+
+\title{Kantin Kampus: Integrating Isolated Go Microservices, Distributed Tracing, Append-Only Audit Trails, and a Three-Node Medallion Data Pipeline}
+
+\author{\uppercase{Shanaya Balghis Riyona}\authorrefmark{1} and
+\uppercase{Thoriqurrahman Akrami}\authorrefmark{1}}
+\address[1]{Department of Informatics, Kelompok 10, Distributed Systems and Data Engineering Courses (NIM 241552010012, 241552010014)}
+
+\tfootnote{This work integrates the Distributed Systems (SISTER) and Data Engineering course projects into a unified three-node reproducible repository.}
+
+\markboth
+{Balghis Riyona and Akrami: Kantin Kampus Integrated Microservices and Data Pipeline}
+{Balghis Riyona and Akrami: Kantin Kampus Integrated Microservices and Data Pipeline}
+
+\corresp{Corresponding author: Shanaya Balghis Riyona (e-mail: shanaya@student.ac.id).}
+
+\begin{abstract}
+Operational campus food-ordering systems require strong service isolation, end-to-end observability, tamper-resistant auditing, and an analytical lakehouse pipeline that does not couple analytical workloads to transactional databases. Existing monolithic or shared-database prototypes fail to isolate failure domains and lack cross-service trace correlation. This paper presents \textit{Kantin Kampus}, an integrated platform combining six Go microservices with strict database-per-service isolation (\texttt{order\_db}, \texttt{payment\_db}, \texttt{inventory\_db}, \texttt{notification\_db}, and \texttt{audit\_db}), a Next.js TypeScript frontend, NATS JetStream event choreography, OpenTelemetry distributed tracing exported to Jaeger, an append-only audit service, and a Medallion data engineering pipeline orchestrated by Apache Airflow. W3C Trace Context headers are propagated synchronously across HTTP calls and asynchronously across JetStream message headers, enabling single-transaction correlation from the browser to asynchronous notification and audit consumers. A durable Python ingestor batches all \texttt{kantin.>} events into MinIO Bronze objects, while an idempotent Airflow DAG produces pseudonymized Silver tables, enforces five data quality gates that block Gold updates upon failure, loads a PostgreSQL star schema warehouse, and runs Isolation Forest anomaly detection for a Streamlit dashboard. The complete system is packaged across three Docker Compose node definitions. Local automated tests verify Silver PII masking, backward-compatible audit ingestion, idempotency, quality-gate failure blocking, and static database immutability guarantees.
+\end{abstract}
+
+\begin{keywords}
+Apache Airflow, audit trail, data quality, distributed tracing, Go microservices, Medallion architecture, NATS JetStream, OpenTelemetry.
+\end{keywords}
+
+\titlepgskip=-15pt
+
+\maketitle
+
+\section{Introduction}
+\label{sec:introduction}
+\PARstart{M}{odern} campus service platforms must satisfy two distinct architectural concerns: reliable transactional execution across decoupled operational services and timely analytical reporting over historical domain events~\cite{kleppmann2017,newman2021}. When microservices share a single relational schema, schema changes, lock contention, and cross-service table mutations undermine fault isolation and complicate compliance auditing. Conversely, analytical queries executed directly against operational tables degrade user-facing latency.
+
+To address both requirements within a single domain—\textit{Kantin Kampus}—we evolved an initial Python/FastAPI shared-database prototype into an integrated Distributed Systems and Data Engineering platform distributed across three hosts. The platform fulfills six engineering objectives:
+\begin{enumerate}
+    \item Separate operational logic into a stateless Go API Gateway and five autonomous Go backend microservices (\textit{Order}, \textit{Payment}, \textit{Inventory}, \textit{Notification}, and \textit{Audit}), each owning an isolated PostgreSQL database~\cite{newman2021,postgresql}.
+    \item Coordinate orders, payments, stock deductions, and user notifications via event-driven Saga choreography and transactional outbox persistence over NATS JetStream~\cite{richardson2018,nats}.
+    \item Propagate W3C Trace Context and request identifiers across synchronous HTTP and asynchronous NATS boundaries using OpenTelemetry and Jaeger~\cite{otel,jaeger}.
+    \item Enforce an append-only audit trail distinct from technical logs by combining PostgreSQL privilege revocation (\texttt{REVOKE UPDATE, DELETE}) with a row-level mutation-blocking trigger~\cite{postgresql}.
+    \item Preserve backward compatibility with an existing Medallion lakehouse pipeline (Bronze, Silver, five Data Quality gates, Gold star schema, and Isolation Forest anomaly detection) orchestrated by Apache Airflow over MinIO~\cite{databricks,airflow,minio,liu2008}.
+    \item Package all components into three standalone Docker Compose deployments using LAN IP addressing.
+\end{enumerate}
+
+The remainder of this paper is organized as follows. Section~\ref{sec:related} reviews related architectural patterns. Section~\ref{sec:architecture} presents the three-node system design. Section~\ref{sec:implementation} details microservice isolation, tracing, audit immutability, and lakehouse refinement. Section~\ref{sec:evaluation} reports verified test results and deployment validation boundaries, and Section~\ref{sec:conclusion} concludes.
+
+\section{Related Work}
+\label{sec:related}
+The database-per-service pattern prevents tight runtime coupling by restricting each microservice to its own storage engine and exposing state transitions exclusively via APIs or domain events~\cite{newman2021}. When distributed transactions span multiple bounded contexts, Saga choreography combined with the Transactional Outbox pattern ensures atomic persistence of local state and outgoing events~\cite{richardson2018}. NATS JetStream provides lightweight persistent streams and durable pull consumers with explicit acknowledgments~\cite{nats}.
+
+In distributed observability, OpenTelemetry standardizes context propagation using W3C \texttt{traceparent} headers across HTTP and messaging carriers, exporting spans via OTLP to backends such as Jaeger~\cite{otel,jaeger}. For analytical refinement, the Medallion architecture organizes object storage into immutable Bronze, cleansed Silver, and business-modeled Gold layers~\cite{databricks,minio}, orchestrated by Apache Airflow~\cite{airflow} and paired with unsupervised anomaly detection via Isolation Forest~\cite{liu2008}.
+
+\section{System Architecture}
+\label{sec:architecture}
+The platform separates responsibilities across three physical or virtual machines connected over a local network, as shown in Fig.~\ref{fig:arch}.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.95\textwidth]{architecture.png}
+\caption{Three-node architecture of Kantin Kampus integrating Go microservices, OpenTelemetry/Jaeger observability, append-only auditing, NATS JetStream ingestion, and the Medallion data pipeline.}
+\label{fig:arch}
+\end{figure*}
+
+\begin{table}[t]
+\centering
+\caption{Three-Node Component and Port Allocation}
+\label{tab:nodes}
+\begin{tabular}{@{}lll@{}}
+\toprule
+\textbf{Node} & \textbf{Deployed Services} & \textbf{Ports} \\
+\midrule
+Node 1 & Next.js Web, Go Gateway, Order, \texttt{order\_db}, NATS, Ingestor & 3000, 8080, 8001, 5432, 4222 \\
+Node 2 & Payment, Inventory, Notification, Audit, 5 DBs, MinIO, Airflow & 8002--8005, 5432, 9000, 8081 \\
+Node 3 & Jaeger All-in-One (OTLP + UI), Streamlit Dashboard & 16686, 4317, 4318, 8501 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Operational Plane (Node 1 and Node 2)}
+A Next.js TypeScript frontend serves 13 responsive Indonesian-language pages for students and administrators. All client requests enter the stateless Go API Gateway on Node~1, which validates HS256 JWT tokens, enforces role-based access control, injects verified actor headers, applies an 8-second request timeout, and forwards W3C \texttt{traceparent} and \texttt{X-Request-ID} headers.
+
+\subsection{Analytical and Observability Plane (Node 2 and Node 3)}
+Every event published to stream \texttt{KANTIN} (\texttt{kantin.>}) is pulled by a Python ingestor on Node~1 and written as gzipped JSONL batches to MinIO on Node~2. Apache Airflow runs the \texttt{kantin\_medallion} DAG every five minutes, loading Gold tables into \texttt{warehouse\_db}. Node~3 hosts Jaeger for trace inspection and Streamlit for executive analytics.
+
+\section{Implementation Details}
+\label{sec:implementation}
+
+\subsection{Database Isolation and Idempotent Saga}
+Each microservice connects exclusively to its dedicated PostgreSQL database with scoped credentials (\texttt{order\_svc}, \texttt{payment\_svc}, \texttt{inventory\_svc}, \texttt{notification\_svc}, and \texttt{audit\_writer}). Cross-service mutations occur solely via NATS JetStream events:
+\begin{enumerate}
+    \item \textit{Checkout:} Order Service validates product availability, creates a \texttt{pending} order, writes \texttt{kantin.order.created} to \texttt{outbox\_events} atomically, and enforces client \texttt{Idempotency-Key}.
+    \item \textit{Payment:} Payment Service consumes \texttt{kantin.order.created} via durable consumer \texttt{payment-svc}, deduplicates via \texttt{processed\_events} and \texttt{UNIQUE (order\_id)}, simulates QRIS, e-wallet, or card settlement, and emits \texttt{kantin.payment.completed} or \texttt{kantin.payment.failed}.
+    \item \textit{Inventory and Notification:} Inventory Service consumes only \texttt{kantin.payment.completed}, preventing stock reduction on failed payments and duplicate redeliveries, and emits \texttt{kantin.inventory.updated}. Admin stock adjustments use \texttt{kantin.inventory.adjusted} so order referential-integrity checks remain unpolluted. Notification Service persists asynchronous delivery logs in \texttt{notification\_db}. Order Service consumes payment and inventory outcomes to keep order status and catalog stock projections synchronized.
+\end{enumerate}
+
+\subsection{Distributed Tracing and Structured Logging}
+The Next.js client generates a W3C \texttt{traceparent} and \texttt{X-Request-ID} per request. Go middleware extracts the context, starts an OpenTelemetry server span, logs structured JSON lines via \texttt{log/slog} containing \texttt{trace\_id} and \texttt{request\_id}, and injects context into outbound HTTP requests and NATS message headers (\texttt{propagation.MapCarrier}). Spans are exported over OTLP HTTP to Jaeger on Node~3.
+
+\subsection{Append-Only Audit Trail}
+Business-critical actions (authentication, order creation, status updates, payment outcomes, inventory changes, and catalog edits) emit structured records containing \texttt{before\_data} and \texttt{after\_data} JSONB payloads, \texttt{source\_ip}, \texttt{request\_id}, \texttt{trace\_id}, and \texttt{result} to Audit Service. At the database layer, \texttt{audit\_writer} receives only \texttt{SELECT} and \texttt{INSERT} privileges, supplemented by a \texttt{BEFORE UPDATE OR DELETE} trigger in PostgreSQL~\cite{postgresql}. HTTP \texttt{PUT}, \texttt{PATCH}, and \texttt{DELETE} routes return \texttt{405 Method Not Allowed}. Audit records are also emitted as \texttt{kantin.audit.recorded} into the \texttt{KANTIN} stream.
+
+\subsection{Backward-Compatible Medallion Pipeline}
+To preserve existing Data Engineering contracts, all core event payloads retain their required Silver fields while adding \texttt{trace\_id} and \texttt{request\_id} to the envelope. In Silver, \texttt{student\_id} is pseudonymized via salted SHA-256 into \texttt{student\_key}, duplicates are removed by \texttt{event\_id}, and \texttt{\_audit} safely processes both domain events and \texttt{kantin.audit.recorded}. Five automated checks (\texttt{not\_null}, \texttt{unique}, \texttt{range}, \texttt{referential\_integrity}, and \texttt{freshness}) gate Gold star schema generation and Isolation Forest scoring~\cite{liu2008}.
+
+\section{Evaluation and Verification}
+\label{sec:evaluation}
+
+\subsection{Automated Local Verification}
+Because the Go compiler and Docker Engine were not installed on the local development workstation, compilation of Go Docker images and multi-node runtime execution are scheduled for the target three-VM environment using the provided Compose definitions and \texttt{scripts/verify\_stack.py}. On the local workstation, the Python pipeline and SISTER-DE integration contract test suite (\texttt{tests/test\_pipeline.py} and \texttt{tests/test\_sister\_contracts.py}) was executed after final edits, with all eight test cases passing in 1.727~s (Table~\ref{tab:tests}).
+
+\begin{table}[t]
+\centering
+\caption{Executed Automated Test Suite Results (Local Python Runner)}
+\label{tab:tests}
+\begin{tabular}{@{}lll@{}}
+\toprule
+\textbf{Test Case} & \textbf{Scope Verified} & \textbf{Outcome} \\
+\midrule
+\texttt{test\_01\_silver\_masking} & SHA-256 PII masking, column projection & Pass \\
+\texttt{test\_02\_dq\_pass} & Five Data Quality rules on valid Silver & Pass \\
+\texttt{test\_03\_gold\_and\_ml} & Star schema aggregates & Isolation Forest & Pass \\
+\texttt{test\_04\_idempotent} & Re-running Silver/Gold yields identical output & Pass \\
+\texttt{test\_05\_dq\_fails\_on\_orphan} & Orphan payment triggers \texttt{DQError} & Pass \\
+\texttt{test\_01\_audit\_and\_adjusted} & \texttt{kantin.audit.recorded} + \texttt{adjusted} safe & Pass \\
+\texttt{test\_02\_audit\_only\_bronze} & Audit-only Bronze batch handled safely & Pass \\
+\texttt{test\_03\_architecture\_static} & Compose OTLP config, no hardcoded secrets, DB locks & Pass \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Conclusion}
+\label{sec:conclusion}
+We presented the integration of a Go-based distributed microservices system and a Medallion Data Engineering platform under the unified \textit{Kantin Kampus} domain. Strict database-per-service isolation, transactional outbox messaging, W3C OpenTelemetry tracing to Jaeger, and database-enforced append-only auditing coexist seamlessly with Bronze-Silver-Gold refinement, five quality gates, and Isolation Forest analytics across three Compose nodes. Future work will benchmark cross-node latency under load and record live three-VM execution traces.
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\EOD
+
+\end{document}

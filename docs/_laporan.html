@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8">
+<title>laporan</title><style>
+@page { size: A4; margin: 17mm 15mm 18mm 15mm; }
+* { box-sizing: border-box; }
+body { font-family: "Segoe UI", Arial, sans-serif; font-size: 10.5pt;
+       line-height: 1.55; color: #1e293b; margin: 0; }
+h1 { font-size: 22pt; color: #0f172a; margin: 0 0 4pt; line-height: 1.2; }
+h2 { font-size: 14pt; color: #0b3b66; margin: 18pt 0 6pt;
+     border-bottom: 1.5px solid #cbd5e1; padding-bottom: 3pt;
+     page-break-after: avoid; }
+h3 { font-size: 11.5pt; color: #0f172a; margin: 12pt 0 4pt; page-break-after: avoid; }
+p { margin: 0 0 7pt; text-align: justify; }
+ul, ol { margin: 0 0 8pt 18pt; padding: 0; }
+li { margin-bottom: 2pt; }
+table { width: 100%; border-collapse: collapse; margin: 8pt 0 10pt;
+        font-size: 9.2pt; page-break-inside: avoid; }
+th { background: #0b3b66; color: #fff; text-align: left; padding: 5pt 6pt; }
+td { border: 1px solid #cbd5e1; padding: 4pt 6pt; vertical-align: top; }
+tr:nth-child(even) td { background: #f1f5f9; }
+code { font-family: Consolas, monospace; font-size: 9pt; background: #f1f5f9;
+       padding: 1pt 3pt; border-radius: 3px; }
+pre { background: #0f172a; color: #e2e8f0; padding: 8pt 10pt; border-radius: 5px;
+      font-size: 8.8pt; line-height: 1.4; overflow-wrap: anywhere;
+      white-space: pre-wrap; page-break-inside: avoid; }
+pre code { background: transparent; color: inherit; padding: 0; }
+img { max-width: 100%; height: auto; display: block; margin: 8pt auto;
+      border: 1px solid #cbd5e1; border-radius: 4px; page-break-inside: avoid; }
+blockquote { border-left: 4px solid #f59e0b; background: #fffbeb; margin: 8pt 0;
+             padding: 6pt 10pt; color: #78350f; }
+a { color: #0b5cad; text-decoration: none; }
+hr { border: 0; border-top: 1px solid #cbd5e1; margin: 14pt 0; }
+</style></head>
+<body><h1>Laporan Proyek Terintegrasi — Kantin Kampus (Distributed Systems &amp; Data Engineering)</h1>
+<p><strong>Mata Kuliah:</strong> Distributed Systems (SISTER) &amp; Data Engineering<br />
+<strong>Kelompok:</strong> 10<br />
+<strong>Anggota:</strong>
+- Shanaya Balghis Riyona — 241552010012
+- Thoriqurrahman Akrami — 241552010014</p>
+<p><strong>Judul:</strong> Kantin Kampus: Platform Microservices Go dengan Distributed Tracing, Audit Trail Append-Only, dan Pipeline Lakehouse Medallion pada Tiga Node</p>
+<hr />
+<h2>Abstrak</h2>
+<p>Laporan ini mendokumentasikan perancangan dan implementasi platform <strong>Kantin Kampus</strong> yang mengintegrasikan arsitektur <em>microservices</em> terdistribusi (Distributed Systems / SISTER) dengan <em>data pipeline</em> berbasis arsitektur Medallion (Data Engineering). Pada sisi operasional, sistem terdiri atas frontend <strong>Next.js (TypeScript + Tailwind CSS)</strong>, <strong>API Gateway (Go)</strong>, serta lima layanan backend <strong>Go</strong> yang sepenuhnya terisolasi (<em>Order</em>, <em>Payment</em>, <em>Inventory</em>, <em>Notification</em>, dan <em>Audit</em>), masing-masing dengan basis data PostgreSQL terpisah (<code>order_db</code>, <code>payment_db</code>, <code>inventory_db</code>, <code>notification_db</code>, <code>audit_db</code>). Komunikasi asinkron menggunakan <strong>NATS JetStream</strong> dengan pola <em>Transactional Outbox</em> dan <em>Saga choreography</em>. Observabilitas lintas layanan dicapai melalui <strong>OpenTelemetry (W3C Trace Context)</strong> yang diekspor ke <strong>Jaeger</strong>, <em>structured JSON logging</em>, serta layanan audit <em>append-only</em> yang dilindungi hak akses database dan trigger PostgreSQL. Pada sisi analitik, seluruh event pada stream <code>KANTIN</code> (<code>kantin.&gt;</code>) ditangkap oleh <em>ingestor</em> ke MinIO <strong>Bronze</strong>, diolah oleh <strong>Apache Airflow</strong> melalui <strong>Silver</strong> (deduplikasi <code>event_id</code>, penyamaran PII SHA-256), lima pengujian <strong>Data Quality</strong> yang menghentikan pembaruan jika gagal, serta <strong>Gold</strong> <em>star schema</em> dan deteksi anomali <strong>Isolation Forest</strong> di <strong>Streamlit</strong>. Seluruh platform dikemas ke dalam tiga file Docker Compose (<code>compose.node1.yaml</code>, <code>compose.node2.yaml</code>, <code>compose.node3.yaml</code>).</p>
+<hr />
+<h2>1. Pendahuluan &amp; Tujuan</h2>
+<p>Sistem pemesanan kantin kampus memerlukan keandalan transaksi operasional sekaligus keterlacakan analitik. Pemisahan kedua kebutuhan ini pada satu domain bisnis menjawab dua tantangan utama:</p>
+<ol>
+<li><strong>Tantangan Distributed Systems (SISTER):</strong>
+   - Menghindari <em>shared database</em> antar-layanan dengan isolasi basis data per <em>microservice</em>.
+   - Menjamin keandalan konsistensi event melalui <em>Transactional Outbox</em>, <em>idempotency key</em>, dan <em>durable pull consumer</em> NATS JetStream.
+   - Menyediakan <em>end-to-end distributed tracing</em> (Frontend → Gateway → Order → NATS → Payment → Inventory → Notification) di Jaeger.
+   - Menyediakan <em>append-only audit trail</em> yang terpisah dari <em>technical log</em> dan tidak dapat diubah/dihapus oleh akun aplikasi.</li>
+<li><strong>Tantangan Data Engineering:</strong>
+   - Menangkap event transaksi secara <em>non-blocking</em> ke lapisan <strong>Bronze</strong> MinIO.
+   - Membersihkan, menyamarkan PII (<em>pseudonymization</em>), dan mendeduplikasi data pada lapisan <strong>Silver</strong>.
+   - Menegakkan lima uji kualitas data (<code>not_null</code>, <code>unique</code>, <code>range</code>, <code>referential_integrity</code>, <code>freshness</code>) sebagai gerbang sebelum pembaruan <strong>Gold</strong> dan <strong>PostgreSQL Data Warehouse</strong> (<code>warehouse_db</code>).
+   - Menjawab empat pertanyaan bisnis pada dashboard Streamlit serta mendeteksi anomali transaksi menggunakan <strong>Isolation Forest</strong>.</li>
+</ol>
+<hr />
+<h2>2. Arsitektur Tiga Node</h2>
+<p><img alt="Arsitektur 3 Node" src="architecture.png" /></p>
+<table>
+<thead>
+<tr>
+<th>Node</th>
+<th>Peran</th>
+<th>Komponen</th>
+<th>Port</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Node 1</strong></td>
+<td><em>Operational Entry</em></td>
+<td>Next.js (<code>web</code>), Go API Gateway (<code>gateway</code>), Order Service (<code>order</code>), <code>order_db</code>, NATS JetStream, Python Ingestor</td>
+<td><code>3000, 8080, 8001, 5432, 4222, 8222</code></td>
+</tr>
+<tr>
+<td><strong>Node 2</strong></td>
+<td><em>Processing &amp; Data Platform</em></td>
+<td>Payment (<code>8002</code>), Inventory (<code>8003</code>), Notification (<code>8004</code>), Audit (<code>8005</code>), <code>ops-postgres</code> (5 DB terpisah), MinIO, Apache Airflow, <code>airflow-db</code></td>
+<td><code>8002–8005, 5432, 9000, 9001, 8081</code></td>
+</tr>
+<tr>
+<td><strong>Node 3</strong></td>
+<td><em>Analytics &amp; Observability</em></td>
+<td>Jaeger All-in-One (<code>16686</code>, OTLP <code>4317/4318</code>), Streamlit Dashboard (<code>8501</code>)</td>
+<td><code>16686, 4317, 4318, 8501</code></td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2>3. Arsitektur Microservices (Go) &amp; Isolasi Database</h2>
+<p>Setiap layanan memiliki modul data access sendiri dan kredensial PostgreSQL yang hanya memiliki izin terhadap basis datanya sendiri:</p>
+<ol>
+<li><strong>API Gateway (<code>services/gateway</code>):</strong> <em>stateless</em>, memvalidasi token JWT (<code>HS256</code>), memeriksa peran (<code>student</code> vs <code>admin</code>), meneruskan <code>X-Request-ID</code> dan <code>traceparent</code>, menerapkan batas waktu (<code>8s</code>), serta menyediakan <code>/healthz</code> yang memeriksa status seluruh layanan hilir secara paralel.</li>
+<li><strong>Order Service (<code>services/order</code> → <code>order_db</code>):</strong> mengelola pengguna, katalog menu, dan checkout dengan <code>Idempotency-Key</code>. Pesanan disimpan bersama baris <code>outbox_events</code> (<code>kantin.order.created</code>) dalam satu transaksi ACID. Order Service juga mengonsumsi <code>kantin.payment.completed</code>, <code>kantin.payment.failed</code>, dan <code>kantin.inventory.updated</code> untuk memperbarui status order dan proyeksi stok.</li>
+<li><strong>Payment Service (<code>services/payment</code> → <code>payment_db</code>):</strong> mengonsumsi <code>kantin.order.created</code>, mendukung simulasi metode <code>qris</code>, <code>ewallet</code>, dan <code>card</code>, memakai tabel <code>processed_events</code> dan constraint <code>UNIQUE (order_id)</code> untuk mencegah pembayaran ganda, lalu menerbitkan <code>kantin.payment.completed</code> atau <code>kantin.payment.failed</code>.</li>
+<li><strong>Inventory Service (<code>services/inventory</code> → <code>inventory_db</code>):</strong> mengonsumsi <code>kantin.payment.completed</code> saja (sehingga pembayaran gagal tidak mengurangi stok), mencegah pengurangan stok ganda melalui <code>processed_events</code> + <code>UNIQUE (order_id)</code>, lalu menerbitkan <code>kantin.inventory.updated</code>. Penyesuaian stok oleh admin dipublikasikan ke <code>kantin.inventory.adjusted</code> agar tidak mengganggu aturan <em>referential integrity</em> penjualan pada Silver/DQ.</li>
+<li><strong>Notification Service (<code>services/notification</code> → <code>notification_db</code>):</strong> konsumen asinkron atas <code>kantin.payment.completed</code> dan <code>kantin.payment.failed</code>, menyimpan status pengiriman (<code>sent</code>/<code>failed</code>) dan riwayat pesan kepada mahasiswa.</li>
+<li><strong>Audit Service (<code>services/audit</code> → <code>audit_db</code>):</strong> menerima record audit (<code>audit_id</code>, <code>actor_id</code>, <code>actor_role</code>, <code>action</code>, <code>entity_type</code>, <code>entity_id</code>, <code>before_data</code>, <code>after_data</code>, <code>source_ip</code>, <code>request_id</code>, <code>trace_id</code>, <code>occurred_at</code>, <code>result</code>). Akun DB <code>audit_writer</code> hanya diberi <code>SELECT, INSERT</code> (<code>REVOKE UPDATE, DELETE, TRUNCATE</code>) dan diperkuat trigger <code>BEFORE UPDATE OR DELETE</code>. API <code>PUT</code>/<code>PATCH</code>/<code>DELETE</code> ditolak dengan HTTP <code>405 Method Not Allowed</code>. Audit Service juga mempublikasikan <code>kantin.audit.recorded</code> ke NATS agar terekam di Data Lake.</li>
+</ol>
+<hr />
+<h2>4. Distributed Tracing &amp; Frontend Next.js</h2>
+<ul>
+<li><strong>OpenTelemetry &amp; Jaeger:</strong> setiap request dari Frontend Next.js (<code>frontend/web/src/lib/api.ts</code>) membangkitkan header W3C <code>traceparent</code> dan <code>X-Request-ID</code>. Gateway dan seluruh service Go mengekstrak/menginjeksikan konteks ini baik melalui HTTP header (<code>propagation.HeaderCarrier</code>) maupun NATS message header (<code>propagation.MapCarrier</code>), serta mencatat <code>trace_id</code> dan <code>request_id</code> di setiap log JSON <code>slog</code>.</li>
+<li><strong>Frontend Next.js:</strong> dibangun dengan App Router, TypeScript, dan Tailwind CSS (tema terang/gelap, responsif, bahasa Indonesia) mencakup 13 halaman: Login, Dashboard Mahasiswa, Katalog Menu, Detail Produk, Keranjang, Checkout, Riwayat Pesanan, Detail Transaksi, Status Pembayaran, Dashboard Admin, Manajemen Produk, Manajemen Stok, dan Riwayat Audit.</li>
+</ul>
+<hr />
+<h2>5. Pipeline Data Engineering (Medallion + DQ + ML)</h2>
+<ol>
+<li><strong>Ingestion (<code>ingestion/ingestor.py</code>):</strong> menarik seluruh event <code>kantin.&gt;</code> dengan consumer durable <code>ingestor</code>, menulis batch JSONL terkompresi gzip (<code>_ingested_at</code>, <code>_source</code>, <code>_batch_id</code>) beserta manifest ke MinIO <code>bronze/events/</code>.</li>
+<li><strong>Silver (<code>transform/silver.py</code>):</strong> menstandarkan skema <code>orders</code>, <code>payments</code>, <code>inventory</code>, dan <code>audit</code> (termasuk dukungan backward-compatible untuk <code>kantin.audit.recorded</code>, <code>trace_id</code>, dan <code>request_id</code>), mendeduplikasi berdasarkan <code>event_id</code>, dan menyamarkan <code>student_id</code> menjadi <code>student_key</code> (SHA-256 + <code>PII_SALT</code>).</li>
+<li><strong>Lima Uji Kualitas Data (<code>transform/dq.py</code>):</strong> <code>not_null</code>, <code>unique</code>, <code>range</code>, <code>referential_integrity</code>, <code>freshness</code>. Kegagalan satu uji melempar <code>DQError</code> sehingga task <code>build_gold</code> di DAG Airflow <code>kantin_medallion</code> tidak dijalankan.</li>
+<li><strong>Gold &amp; Warehouse (<code>transform/gold.py</code>):</strong> membentuk <code>dim_date</code>, <code>dim_product</code>, <code>dim_student</code>, <code>fact_orders</code>, <code>fact_inventory</code>, <code>sales_daily</code>, <code>top_products</code>, <code>payment_summary</code>, <code>suspicious_activity</code>, <code>anomaly_flags</code>, dan <code>audit_trail</code>, lalu memuatnya secara idempoten ke <code>warehouse.gold_*</code> di <code>warehouse_db</code>.</li>
+<li><strong>Anomaly Detection (<code>transform/ml.py</code>) &amp; Dashboard (<code>dashboard/app.py</code>):</strong> Isolation Forest mengidentifikasi anomali transaksi tingkat mahasiswa dan ditampilkan bersama empat metrik bisnis utama di Streamlit.</li>
+</ol>
+<hr />
+<h2>6. Hasil Pengujian Terverifikasi</h2>
+<p>Pengujian yang telah dijalankan secara nyata di lingkungan pengembang:</p>
+<ol>
+<li><strong>Uji Pipeline &amp; Kontrak Integrasi (<code>python -m unittest discover -s tests -v</code>):</strong> <strong>8/8 test PASS</strong> (<code>1.727s</code>), mencakup:
+   - <code>test_01_silver_masking</code> s.d. <code>test_05_dq_fails_on_orphan</code> pada <a href="file:///d:/UTS-Kelompok10/tests/test_pipeline.py">tests/test_pipeline.py</a>.
+   - <code>test_01_audit_and_adjusted_events_do_not_break_silver_dq_gold</code>, <code>test_02_audit_only_bronze_does_not_crash_silver_audit</code>, dan <code>test_03_architecture_static_guarantees</code> pada <a href="file:///d:/UTS-Kelompok10/tests/test_sister_contracts.py">tests/test_sister_contracts.py</a>.</li>
+<li><strong>Catatan Eksekusi 3 Node &amp; Go:</strong> kompilasi image Go (<code>go test ./...</code>) dan deployment langsung pada 3 VM terpisah belum dijalankan pada mesin pengembang ini karena tidak tersedianya Go SDK dan Docker Engine lokal; verifikasi live 3 node dilakukan memakai <a href="file:///d:/UTS-Kelompok10/scripts/verify_stack.py">scripts/verify_stack.py</a> dan <a href="file:///d:/UTS-Kelompok10/docs/runbook-3node.md">docs/runbook-3node.md</a> saat deployment di lingkungan target.</li>
+</ol></body></html>

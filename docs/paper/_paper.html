@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Kantin Kampus Data Pipeline</title><style>
+@page { size: A4; margin: 16mm 14mm 16mm 14mm; }
+* { box-sizing: border-box; }
+body { margin: 0; font-family: "Times New Roman", Times, serif; font-size: 9.4pt;
+       line-height: 1.32; color: #000; }
+.paper { column-count: 2; column-gap: 7mm; text-align: justify; }
+.title-block { column-span: all; text-align: center; margin-bottom: 12pt; }
+.title-block h1 { font-size: 21pt; line-height: 1.15; margin: 0 0 8pt; font-weight: normal; }
+.authors { font-size: 11pt; margin-bottom: 2pt; }
+.affil { font-size: 9pt; font-style: italic; }
+.abstract { font-size: 9pt; text-align: justify; margin: 10pt 14pt 0; line-height: 1.28; }
+h2 { font-size: 9.6pt; font-variant: small-caps; font-weight: bold; margin: 11pt 0 4pt;
+     page-break-after: avoid; }
+h3 { font-size: 9.4pt; font-style: italic; font-weight: normal; margin: 8pt 0 3pt;
+     page-break-after: avoid; }
+p { margin: 0 0 4.5pt; orphans: 2; widows: 2; }
+ul, ol { margin: 0 0 5pt 14pt; padding: 0; }
+li { margin-bottom: 1.5pt; }
+img { width: 100%; height: auto; display: block; margin: 6pt 0 2pt; }
+table { width: 100%; border-collapse: collapse; margin: 5pt 0 2pt; font-size: 7.8pt;
+        page-break-inside: avoid; }
+th { border-top: 1.2pt solid #000; border-bottom: 0.6pt solid #000; padding: 2.5pt 3pt;
+     text-align: left; font-weight: bold; }
+td { border-bottom: 0.3pt solid #999; padding: 2pt 3pt; vertical-align: top; }
+tr:last-child td { border-bottom: 1.2pt solid #000; }
+.caption { font-size: 7.7pt; text-align: center; margin: 0 0 9pt; }
+code { font-family: "Courier New", monospace; font-size: 8.2pt; }
+a { color: #000; text-decoration: none; }
+</style></head>
+<body><div class="paper"><div class="title-block" markdown="1">
+<h1>Kantin Kampus: Integrating Isolated Go Microservices, Distributed Tracing, Append-Only Audit Trails, and a Three-Node Medallion Data Pipeline</h1>
+<div class="authors">Shanaya Balghis Riyona and Thoriqurrahman Akrami</div>
+<div class="affil">Department of Informatics — Kelompok 10 · Distributed Systems &amp; Data Engineering (241552010012, 241552010014)</div>
+<div class="abstract">
+<strong>Abstract—</strong> Operational campus food-ordering systems require strong service isolation, end-to-end observability, tamper-resistant auditing, and an analytical lakehouse pipeline decoupled from transactional databases. This paper presents <em>Kantin Kampus</em>, an integrated platform combining six Go microservices with strict database-per-service isolation (<code>order_db</code>, <code>payment_db</code>, <code>inventory_db</code>, <code>notification_db</code>, and <code>audit_db</code>), a Next.js TypeScript frontend, NATS JetStream event choreography, OpenTelemetry distributed tracing exported to Jaeger, an append-only audit service, and a Medallion data engineering pipeline orchestrated by Apache Airflow. W3C Trace Context headers propagate synchronously across HTTP and asynchronously across JetStream message headers. A Python ingestor batches <code>kantin.&gt;</code> events into MinIO Bronze objects, while Airflow derives pseudonymized Silver tables, enforces five data quality gates that halt Gold publication on failure, loads a PostgreSQL star schema warehouse, and executes Isolation Forest anomaly detection for a Streamlit dashboard across three Docker Compose nodes. Local automated tests (8/8 passing) verify Silver PII masking, backward-compatible audit ingestion, idempotency, quality-gate failure blocking, and static database immutability guarantees.
+</div>
+</div>
+
+<h2>I. Introduction</h2>
+<p>Modern campus service platforms must balance reliable transactional execution across decoupled operational services with timely analytical reporting [1], [2]. When microservices share one relational schema, lock contention and cross-service mutations undermine fault isolation. To solve both concerns within <em>Kantin Kampus</em>, we evolved a shared-database FastAPI prototype into an integrated three-node platform combining Go microservices, OpenTelemetry/Jaeger tracing [4], [5], append-only auditing [10], and a Medallion data pipeline [7], [9].</p>
+<h2>II. Related Work</h2>
+<p>The database-per-service pattern isolates bounded contexts by restricting storage access exclusively to the owning service [2]. Saga choreography paired with the Transactional Outbox pattern ensures atomic local persistence and event publication [3], while NATS JetStream provides durable pull consumers [6]. OpenTelemetry standardizes W3C <code>traceparent</code> propagation to Jaeger [4], [5]. In data engineering, Medallion lakehouses organize data into Bronze, Silver, and Gold layers orchestrated by Apache Airflow over MinIO [7], [8], [9], supplemented by Isolation Forest anomaly detection [11].</p>
+<h2>III. System Architecture</h2>
+<p><img alt="Three-node architecture" src="../architecture.png" /></p>
+<div class="caption">Fig. 1. Three-node architecture integrating Go microservices, Jaeger observability, NATS JetStream, MinIO, Airflow, and Streamlit.</div>
+
+<table>
+<thead>
+<tr>
+<th>Node</th>
+<th>Deployed Services</th>
+<th>Ports</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Node 1</td>
+<td>Next.js Web, Go Gateway, Order, <code>order_db</code>, NATS, Ingestor</td>
+<td>3000, 8080, 8001, 5432, 4222</td>
+</tr>
+<tr>
+<td>Node 2</td>
+<td>Payment, Inventory, Notification, Audit, 5 DBs, MinIO, Airflow</td>
+<td>8002–8005, 5432, 9000, 8081</td>
+</tr>
+<tr>
+<td>Node 3</td>
+<td>Jaeger All-in-One (OTLP + UI), Streamlit Dashboard</td>
+<td>16686, 4317, 4318, 8501</td>
+</tr>
+</tbody>
+</table>
+<div class="caption">Table I. Three-Node Component and Port Allocation.</div>
+
+<h2>IV. Implementation Details</h2>
+<p>Each Go service connects exclusively to its own PostgreSQL database (<code>order_svc</code>, <code>payment_svc</code>, <code>inventory_svc</code>, <code>notification_svc</code>, <code>audit_writer</code>) [10]. Order Service emits <code>kantin.order.created</code> via <code>outbox_events</code>; Payment Service deduplicates by <code>event_id</code> and <code>order_id</code> before publishing <code>kantin.payment.completed</code> or <code>kantin.payment.failed</code>; Inventory Service deducts stock strictly on <code>kantin.payment.completed</code> and isolates admin restocks on <code>kantin.inventory.adjusted</code>; Notification Service logs asynchronous delivery outcomes.</p>
+<p>W3C <code>traceparent</code> and <code>X-Request-ID</code> are generated in Next.js, extracted by Go middleware, logged in structured JSON (<code>log/slog</code>), and propagated across HTTP and NATS headers to Jaeger [4], [5]. Audit Service enforces append-only integrity via <code>REVOKE UPDATE, DELETE</code> on <code>audit_writer</code> plus a PostgreSQL <code>BEFORE UPDATE OR DELETE</code> trigger, while emitting <code>kantin.audit.recorded</code> into the <code>KANTIN</code> stream.</p>
+<p>In the data pipeline, <code>ingestion/ingestor.py</code> writes <code>.jsonl.gz</code> batches to Bronze; <code>transform/silver.py</code> masks <code>student_id</code> via salted SHA-256 and processes <code>kantin.audit.recorded</code> backward-compatibly; <code>transform/dq.py</code> enforces <code>not_null</code>, <code>unique</code>, <code>range</code>, <code>referential_integrity</code>, and <code>freshness</code>; <code>transform/gold.py</code> loads <code>warehouse.gold_*</code>; and <code>transform/ml.py</code> runs Isolation Forest [11].</p>
+<h2>V. Evaluation</h2>
+<p>Local automated tests (<code>tests/test_pipeline.py</code> and <code>tests/test_sister_contracts.py</code>) passed 8/8 checks in 1.727 s, validating PII masking, 5 DQ gates, idempotency, DQ orphan failure blocking, backward-compatible audit ingestion, and static compose/DB immutability rules. Full Go compilation and three-VM live execution are defined via <code>compose.node1–3.yaml</code> and <code>scripts/verify_stack.py</code> for target node validation.</p>
+<h2>VI. Conclusion</h2>
+<p><em>Kantin Kampus</em> demonstrates how isolated Go microservices, distributed tracing, and append-only auditing integrate cleanly with a Medallion lakehouse pipeline without breaking existing Bronze–Silver–Gold contracts.</p>
+<h2>References</h2>
+<ol>
+<li>M. Kleppmann, <em>Designing Data-Intensive Applications</em>, O'Reilly Media, 2017.</li>
+<li>S. Newman, <em>Building Microservices</em>, 2nd ed., O'Reilly Media, 2021.</li>
+<li>C. Richardson, <em>Microservices Patterns</em>, Manning Publications, 2018.</li>
+<li>OpenTelemetry Authors, "OpenTelemetry Documentation and W3C Trace Context," 2024. https://opentelemetry.io/docs/</li>
+<li>Jaeger Authors, "Jaeger: Open Source, Distributed Tracing Platform," 2024. https://www.jaegertracing.io/docs/</li>
+<li>NATS Authors, "NATS JetStream Documentation," 2024. https://docs.nats.io/</li>
+<li>Apache Software Foundation, "Apache Airflow Documentation," 2024. https://airflow.apache.org/docs/</li>
+<li>MinIO, "MinIO Object Storage Documentation," 2024. https://min.io/docs/</li>
+<li>Databricks, "Medallion Lakehouse Architecture," 2024. https://docs.databricks.com/</li>
+<li>PostgreSQL Global Development Group, "PostgreSQL 16 Documentation," 2024. https://www.postgresql.org/docs/</li>
+<li>F. T. Liu, K. M. Ting, and Z.-H. Zhou, "Isolation Forest," <em>Proc. IEEE ICDM</em>, 2008, pp. 413–422.</li>
+</ol></div></body></html>
